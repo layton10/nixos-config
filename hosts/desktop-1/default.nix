@@ -132,6 +132,7 @@
     #kdePackages.kwin
     #pinnacle
     polychromatic
+    kooha
   ];
   
   fileSystems."/mnt/tsb-2tb" = {
