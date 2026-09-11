@@ -133,6 +133,7 @@
     #pinnacle
     polychromatic
     kooha
+    xdg-desktop-portal-gtk
   ];
   
   fileSystems."/mnt/tsb-2tb" = {
