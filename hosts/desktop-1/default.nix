@@ -122,18 +122,18 @@
 
   services.udev.packages = [ pkgs-stable.hplipWithPlugin ];
   
-  environment.systemPackages = with pkgs-stable; [
-    libdvdcss
-    libimobiledevice
-    hplip
-    simple-scan
+  environment.systemPackages = [
+    pkgs-stable.libdvdcss
+    pkgs-stable.libimobiledevice
+    pkgs-stable.hplip
+    pkgs-stable.simple-scan
     #kdePackages.plasma-bigscreen
     #kdePackages.plasma-workspace
     #kdePackages.kwin
     #pinnacle
-    polychromatic
-    kooha
-    xdg-desktop-portal-gtk
+    pkgs.polychromatic
+    pkgs.kooha
+    pkgs.xdg-desktop-portal-generic
   ];
   
   fileSystems."/mnt/tsb-2tb" = {
