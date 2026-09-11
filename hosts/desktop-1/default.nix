@@ -22,6 +22,16 @@
     ];
     recursive = false;
   };
+
+  programs.obs-studio = {
+    enable = true;
+    enableVirtualCamera = true; # Sets up v4l2loopback and polkit
+    plugins = with pkgs.obs-studio-plugins; [
+      obs-backgroundremoval
+      obs-pipewire-audio-capture
+      wlrobs
+    ];
+  };
   
   # Machine specific configuration
   nix.settings.trusted-users = [ "layton" ];
