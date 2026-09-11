@@ -22,7 +22,18 @@
     ];
     recursive = false;
   };
-
+xdg.portal = {
+  enable = true;
+  wlr.enable = true; # Adds xdg-desktop-portal-wlr
+  extraPortals = [
+    pkgs.xdg-desktop-portal-gtk # Recommended fallback for file choices and opening URIs
+  ];
+  config = {
+    common = {
+      default = [ "wlr" ];
+    };
+  };
+};
   programs.obs-studio = {
     enable = true;
     enableVirtualCamera = true; # Sets up v4l2loopback and polkit
