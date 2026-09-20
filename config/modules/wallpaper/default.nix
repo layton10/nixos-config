@@ -1,4 +1,4 @@
-{ config, pkgs, lib, ... }:
+{ config, pkgs, pkgs-unstable, lib, ... }:
 let
   cfg = config.modules.wallpaper;
   users = lib.filterAttrs (name: userConfig: userConfig.isAdminUser) config.users.users;
@@ -10,7 +10,7 @@ in {
   };
   
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = with pkgs; [
+    environment.systemPackages = with pkgs-unstable; [
       mpvpaper
       inotify-tools
     ];
@@ -30,7 +30,7 @@ in {
       
       after = [ "graphical-session.target" ];
       
-      path = with pkgs; [
+      path = with pkgs-unstable; [
         mpvpaper
         inotify-tools
         coreutils
@@ -50,7 +50,7 @@ in {
         ExecStart = pkgs.writeShellScript "wallpaper-daemon" ''
           THEME_FILE="$HOME/.config/system/wallpaper"
           CACHE_DIR="$HOME/.cache/wallpaper"
-          DEFAULT_WALLPAPER="/etc/xdg/assets/wallpaper/default.jpg"
+          DEFAULT_WALLPAPER="/etc/xdg/assets/wallpaper/default2.jpg"
           
           get_wallpaper_path() {
             if [[ -s "$THEME_FILE" ]]; then

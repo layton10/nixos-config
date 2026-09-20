@@ -20,7 +20,7 @@
     thunar.enable = true;
     walker.enable = true;
   };
-  
+  programs.steam.enable = true;  
   modules = {
     audio = {
       base.enable = true;
@@ -47,25 +47,27 @@
   };
   
   
-  environment.systemPackages = with pkgs; [
+  environment.systemPackages = [
     #Apps
-    mpv
-    wezterm
-    resources
-    git
-    brave-origin
+    pkgs.mpv
+    pkgs.wezterm
+    pkgs.resources
+    pkgs.git
+    pkgs-unstable.brave-origin
+
 
   
     #Utils
-    bindfs
-    grim
-    slurp
-    playerctl
-    wlr-randr
-    ripgrep
-    wl-clipboard
-    lm_sensors
-    sysstat
+    pkgs.bindfs
+    pkgs.grim
+    pkgs.slurp
+    pkgs.playerctl
+    pkgs.wlr-randr
+    pkgs.ripgrep
+    pkgs.wl-clipboard
+    pkgs.lm_sensors
+    pkgs.sysstat
+    pkgs.brightnessctl
   ];
 
   environment.persistence."/persist" = {

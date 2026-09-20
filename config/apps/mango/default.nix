@@ -9,9 +9,9 @@
   config = lib.mkIf config.apps.mango.enable {
     modules.wallpaper.enable = true;
     #environment.etc."xdg/mango".source = ./config;
-    programs.mango = {
+    programs.mangowc = {
       enable = true;
-      package = pkgs.mangowc;
+      package = pkgs-unstable.mangowc;
     };
   };
 }

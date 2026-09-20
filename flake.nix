@@ -16,7 +16,6 @@
     };
     
     impermanence.url = "github:nix-community/impermanence";
-    mango.url = "github:mangowm/mango";
     musnix.url = "github:musnix/musnix";
     vibepanel.url = "github:prankstr/vibepanel";
     
@@ -51,7 +50,6 @@
       disko,
       impermanence,
       rehomify,
-      mango,
       sops-nix,
       vibepanel,
       ...
@@ -77,7 +75,6 @@
         disko.nixosModules.disko
         impermanence.nixosModules.default
         rehomify.nixosModules.rehomify
-        mango.nixosModules.mango
         sops-nix.nixosModules.sops
       ];
 
