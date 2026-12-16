@@ -43,6 +43,11 @@ in
           dnsovertls = "true";
         };
       };
+      
+  
+      environment.systemPackages = [
+        pkgs.mullvad-vpn
+      ];
 
 
       services.mullvad-vpn = {

@@ -1,4 +1,4 @@
-{ config, lib, pkgs, pkgs-stable, pkgs-unstable, ...}:
+{ config, lib, pkgs, pkgs-stable, pkgs-unstable, inputs, ...}:
 {
   environment.etc."xdg/assets".source = ./assets;
   
@@ -21,17 +21,17 @@
     rgba = "rgb";
   };
   
-  environment.sessionVariables = {
-    QT_QPA_PLATFORMTHEME = "gtk2";
-  };
   
   environment.systemPackages = with pkgs; [
     pywal
-    gtk2
     gtk3
     gtk4
     volantes-cursors
-    kdePackages.qt6gtk2
     glib
+
+    inputs.themes.packages.${pkgs.stdenv.hostPlatform.system}.graphite-dark
+    inputs.themes.packages.${pkgs.stdenv.hostPlatform.system}.tela-circle-black
+    hicolor-icon-theme
+    adwaita-icon-theme
   ];
 }

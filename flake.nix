@@ -35,6 +35,11 @@
     };
     
     rehomify.url = ./pkgs/rehomify;
+
+    themes = {
+      url = ./pkgs/themes;
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =

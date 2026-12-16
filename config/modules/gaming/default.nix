@@ -14,7 +14,7 @@
   config = lib.mkIf config.modules.gaming.enable {
     programs.steam = {
       enable = true;
-      package = pkgs-stable.steam;
+      package = pkgs.steam;
       extraCompatPackages = with pkgs; [
         proton-ge-bin
       ];

@@ -98,6 +98,41 @@ xdg.portal = {
     };
   };
 
+  services.ollama = {
+    enable = true;
+    package = pkgs.ollama-rocm;
+    host = "127.0.0.1";
+    port = 11434;
+    openFirewall = false;
+    syncModels = false;
+  };
+
+  services.open-webui = {
+    enable = true;
+    host = "127.0.0.1";
+    port = 8080;
+    openFirewall = false;
+
+    environment = {
+      OLLAMA_BASE_URL = "http://127.0.0.1:11434";
+      ENABLE_OLLAMA_API = "True";
+      HF_HUB_DISABLE_XET = "1";
+      RAG_EMBEDDING_MODEL_AUTO_UPDATE = "False";
+      RAG_RERANKING_MODEL_AUTO_UPDATE = "False";
+      ENABLE_VERSION_UPDATE_CHECK = "False";
+      SCARF_NO_ANALYTICS = "True";
+      DO_NOT_TRACK = "True";
+      ANONYMIZED_TELEMETRY = "False";
+    };
+  };
+
+  environment.persistence."/persist".directories = [
+    {
+      directory = "/var/lib/private";
+      mode = "0700";
+    }
+  ];
+
   services.flatpak.enable = true;
   services.usbmuxd.enable = true;
 
@@ -118,10 +153,23 @@ xdg.portal = {
     allowedUDPPorts = [ 5900 5353 9100 11434 5353 631 ];
   };
   programs.nix-ld.enable = true; 
-
+  
   hardware.sane = {
     enable = true;
-    extraBackends = [ pkgs-stable.hplipWithPlugin pkgs-stable.sane-airscan ];
+  
+    extraBackends = [
+      (pkgs-stable.hplipWithPlugin.overrideAttrs (old: {
+        passthru = (old.passthru or {}) // {
+          saneBackendNames = [ "hpaio" ];
+        };
+      }))
+  
+      (pkgs-stable.sane-airscan.overrideAttrs (old: {
+        passthru = (old.passthru or {}) // {
+          saneBackendNames = [ "airscan" ];
+        };
+      }))
+    ];
   };
 
   nixpkgs.overlays = [
