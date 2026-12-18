@@ -7,12 +7,8 @@
     boot = { 
       plymouth = {
         enable = true;
-        theme = "loader";
-        themePackages = [
-          (pkgs.adi1090x-plymouth-themes.override {
-            selected_themes = [ "loader" ];
-          })
-        ];
+        theme = "eclipse";
+        themePackages = [ (pkgs.callPackage ../../../pkgs/plymouth-theme/eclipse-white/default.nix {}) ];
       };
       initrd.kernelModules = [ 
         "amdgpu"

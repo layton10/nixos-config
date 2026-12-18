@@ -1,0 +1,47 @@
+[Plymouth Theme]
+Name=Eclipse
+Description=White rotating crescent on black
+ModuleName=two-step
+
+[two-step]
+ImageDir=/usr/share/plymouth/themes/eclipse
+HorizontalAlignment=.5
+VerticalAlignment=.5
+DialogHorizontalAlignment=.5
+DialogVerticalAlignment=.5
+TitleHorizontalAlignment=.5
+TitleVerticalAlignment=.382
+BackgroundStartColor=0x000000
+BackgroundEndColor=0x000000
+ProgressBarBackgroundColor=0x303030
+ProgressBarForegroundColor=0xffffff
+Transition=none
+TransitionDuration=0.0
+MessageBelowAnimation=true
+UseEndAnimation=false
+
+[boot-up]
+UseFirmwareBackground=false
+UseEndAnimation=false
+
+[shutdown]
+UseEndAnimation=false
+
+[reboot]
+UseEndAnimation=false
+
+[updates]
+UseProgressBar=true
+ProgressBarShowPercentComplete=true
+Title=Installing updates
+
+[system-upgrade]
+UseProgressBar=true
+ProgressBarShowPercentComplete=true
+Title=Upgrading system
+
+[firmware-upgrade]
+UseProgressBar=true
+ProgressBarShowPercentComplete=true
+Title=Updating firmware
+SubTitle=Keep the computer powered on
