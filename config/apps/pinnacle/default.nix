@@ -1,17 +1,36 @@
 { config, lib, pkgs-unstable, ... }:
 let
   inherit (pkgs-unstable) pinnacle protobuf;
+  # Only the Pinnacle launcher uses this build. Menu surfaces must sit
+  # above the transparent Top-layer click catcher, even if mapped earlier.
+  panel = pkgs-unstable.vibepanel.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      widgets=crates/vibepanel/src/widgets
+      substituteInPlace "$widgets/layer_shell_popover.rs" \
+        --replace-fail 'if CompositorManager::global().backend_name() == "Hyprland" {' 'if std::env::var_os("VIBEPANEL_PINNACLE").is_some() || CompositorManager::global().backend_name() == "Hyprland" {' \
+        --replace-fail 'window.set_layer(Layer::Top);' 'window.set_layer(Layer::Overlay);'
+      substituteInPlace "$widgets/quick_settings/window.rs" \
+        --replace-fail 'window.set_layer(Layer::Top);' 'window.set_layer(Layer::Overlay);'
+      substituteInPlace "$widgets/workspaces.rs" \
+        --replace-fail '.filter(|ws| display_ids.contains(&ws.id))' '.filter(|ws| ws.name != "parked" && display_ids.contains(&ws.id))'
+    '';
+  });
+  panelLauncher = pkgs-unstable.writeShellScriptBin "pinnacle-vibepanel" ''
+    export VIBEPANEL_PINNACLE=1
+    exec ${panel}/bin/vibepanel "$@"
+  '';
   # SDDM starts the compositor through a user service. Restore the login
   # profile paths before Pinnacle starts, so its child processes inherit them.
   session = pkgs-unstable.writeShellScript "pinnacle-login" ''
-    export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:''${PATH:-}"
+    nixState="''${XDG_STATE_HOME:-$HOME/.local/state}/nix"
+    export PATH="$nixState/profile/bin:$nixState/profiles/home-manager/bin:$HOME/.local/bin:$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:''${PATH:-}"
     export XDG_CONFIG_HOME="''${XDG_CONFIG_HOME:-$HOME/.config}"
     configDir="$XDG_CONFIG_HOME/pinnacle"
     if [ -r "$HOME/.config/pinnacle/pinnacle.toml" ]; then
       configDir="$HOME/.config/pinnacle"
     fi
     export PINNACLE_CONFIG_DIR="$configDir"
-    export XDG_DATA_DIRS="/run/current-system/sw/share:/etc/profiles/per-user/$USER/share:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    export XDG_DATA_DIRS="$nixState/profile/share:$nixState/profiles/home-manager/share:$HOME/.nix-profile/share:/run/current-system/sw/share:/etc/profiles/per-user/$USER/share:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
     echo "Pinnacle session config: $configDir/pinnacle.toml" >&2
     exec ${pinnacle}/bin/pinnacle --session --config-dir "$configDir"
   '';
@@ -27,7 +46,7 @@ in
 
   config = lib.mkIf config.apps.pinnacle.enable {
     modules.wallpaper.enable = true;
-    environment.systemPackages = [ pinnacle luaConfig protobuf pinnacle.lua-client-api ];
+    environment.systemPackages = [ pinnacle luaConfig panelLauncher protobuf pinnacle.lua-client-api ];
     environment.pathsToLink = [ "/share/pinnacle" ];
     services.displayManager.sessionPackages = [ pinnacle ];
 
