@@ -1,12 +1,22 @@
 { config, lib, pkgs-unstable, ... }:
 let
-  inherit (pkgs-unstable) pinnacle protobuf;
-  # Only the Pinnacle launcher uses this build. Menu surfaces must sit
-  # above the transparent Top-layer click catcher, even if mapped earlier.
+  inherit (pkgs-unstable) protobuf;
+  # The stock ClientState callback discards the disconnect reason.
+  # Log protocol errors, leaving ordinary application exits alone.
+  pinnacle = pkgs-unstable.pinnacle.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace src/state.rs \
+        --replace-fail 'fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}' 'fn disconnected(&self, client: ClientId, reason: DisconnectReason) { if let DisconnectReason::ProtocolError(error) = reason { warn!("Pinnacle Wayland protocol error for {client:?}: {error:?}"); } }'
+    '';
+  });
+
+  # Bypass the full-screen click catcher only for Pinnacle bar menus.
+  # The widget toggle and the menu keyboard handlers remain installed.
   panel = pkgs-unstable.vibepanel.overrideAttrs (old: {
     postPatch = (old.postPatch or "") + ''
       widgets=crates/vibepanel/src/widgets
       substituteInPlace "$widgets/layer_shell_popover.rs" \
+        --replace-fail 'let catcher = self' 'if std::env::var_os("VIBEPANEL_PINNACLE_NO_CATCHER").is_some() { window.set_keyboard_mode(popover_keyboard_mode()); return; } let catcher = self' \
         --replace-fail 'if CompositorManager::global().backend_name() == "Hyprland" {' 'if std::env::var_os("VIBEPANEL_PINNACLE").is_some() || CompositorManager::global().backend_name() == "Hyprland" {' \
         --replace-fail 'window.set_layer(Layer::Top);' 'window.set_layer(Layer::Overlay);'
       substituteInPlace "$widgets/quick_settings/window.rs" \
@@ -17,6 +27,7 @@ let
   });
   panelLauncher = pkgs-unstable.writeShellScriptBin "pinnacle-vibepanel" ''
     export VIBEPANEL_PINNACLE=1
+    export VIBEPANEL_PINNACLE_NO_CATCHER=1
     exec ${panel}/bin/vibepanel "$@"
   '';
   # SDDM starts the compositor through a user service. Restore the login
