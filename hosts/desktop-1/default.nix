@@ -199,7 +199,6 @@ xdg.portal = {
     #kdePackages.plasma-bigscreen
     #kdePackages.plasma-workspace
     #kdePackages.kwin
-    #pinnacle
     pkgs.polychromatic
     pkgs.kooha
     pkgs.xdg-desktop-portal-generic

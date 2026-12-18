@@ -13,6 +13,7 @@
     kodi.enable = true;
     labwc.enable = true;
     mango.enable = true;
+    pinnacle.enable = true;
     neovim.enable = true;
     plymouth.enable = true;
     sddm.enable = true;
