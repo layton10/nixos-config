@@ -54,6 +54,7 @@
     wezterm
     resources
     brave-origin
+    (import ../pkgs/launcher/default.nix { inherit pkgs; })
   
     wget
     git
