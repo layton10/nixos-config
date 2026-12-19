@@ -37,6 +37,7 @@ def game(path):
 
 
 def icon_files():
+    # Index loose application icons once per catalog update, including Nix profiles.
     files = {}
     for root in dict.fromkeys([home / ".icons", *(s / "icons" for s in shares)]):
         dirs = [root / "hicolor" / size / "apps" for size in
@@ -74,6 +75,7 @@ def watch():
         pending = None
         try:
             if fresh:
+                # A new GIO context catches even missed directory notifications.
                 result = subprocess.check_output(
                     [sys.executable, __file__, "Apps"], text=True, timeout=20
                 ).strip()

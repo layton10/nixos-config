@@ -77,6 +77,7 @@ def schedule(*_):
     global pending
     if pending:
         GLib.source_remove(pending)
+    # Let GTK settle on the first event-loop iteration. Only debounce later changes.
     if previous is None:
         pending = GLib.idle_add(publish)
     else:
@@ -84,6 +85,7 @@ def schedule(*_):
 
 
 def apply_desktop(_, key):
+    # Some Wayland compositors don't relay settings through XSettings.
     if key == "gtk-theme" and not os.environ.get("GTK_THEME"):
         settings.set_property("gtk-theme-name", interface.get_string(key))
     if key == "font-name":

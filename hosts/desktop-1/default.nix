@@ -153,7 +153,8 @@ xdg.portal = {
     allowedUDPPorts = [ 5900 5353 9100 11434 5353 631 ];
   };
   programs.nix-ld.enable = true; 
-  
+  programs.nix-ld.libraries = with pkgs; [ icu ];
+
   hardware.sane = {
     enable = true;
   

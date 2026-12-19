@@ -41,17 +41,17 @@ in pkgs.writeShellScriptBin "orbit" ''
   case "$1" in
     --stop) exec "$qs" -p "$config" ipc call orbit stop 9>&- ;;
     --preload) method=ping; export ORBIT_PRELOAD=1 ;;
-    --show) method=show ;;
+    --show) method=openLauncher ;;
     ""|--toggle) method=toggle ;;
     *) echo "Usage: orbit [--preload|--show|--toggle|--stop]" >&2; exit 2 ;;
   esac
-  if "$qs" -p "$config" ipc call orbit "$method" 9>&- 2>/dev/null; then
+  if "$qs" -p "$config" ipc call orbit "$method" 9>&- >/dev/null 2>&1; then
     exit 0
   fi
   "$qs" -p "$config" -n -d 9>&- || exit $?
   # Keep the startup lock until the IPC target can accept the next request.
   for ((attempt=0; attempt<60; attempt++)); do
-    if "$qs" -p "$config" ipc call orbit ping 9>&- 2>/dev/null; then
+    if "$qs" -p "$config" ipc call orbit ping 9>&- >/dev/null 2>&1; then
       exit 0
     fi
     ${pkgs.coreutils}/bin/sleep 0.05

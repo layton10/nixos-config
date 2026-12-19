@@ -27,7 +27,7 @@ PanelWindow {
             if (panel.opened) panel.opened = false
             else panel.showLauncher()
         }
-        function show(): void { panel.showLauncher() }
+        function openLauncher(): void { panel.showLauncher() }
         function ping(): void {}
         function stop(): void { Qt.quit() }
     }
