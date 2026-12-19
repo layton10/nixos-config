@@ -33,10 +33,12 @@ Control {
     signal request(var args)
     signal start(var args)
     signal dismiss()
+    signal folderSaved(string kind)
     property var iconLookup: app => ""
     property bool busy: false
     property var apps: []
     property var rows: []
+    property var folders: ({})
     property string page: "Apps"
     property int tab: 0
     property string error: ""
@@ -68,6 +70,10 @@ Control {
                 return
             }
             if (response.page !== page && response.page !== "Session") return
+            if (response.folders && response.items) {
+                folders = response.folders
+                if (response.saved) folderSaved(response.saved)
+            }
             error = response.error
             if (response.items) {
                 if (response.page === page) rows = response.items
@@ -212,11 +218,12 @@ Control {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 spacing: 16
                 ColumnLayout {
-                    Layout.preferredWidth: 142; Layout.alignment: Qt.AlignTop
+                    Layout.minimumWidth: 142; Layout.preferredWidth: 142; Layout.maximumWidth: 142
+                    Layout.alignment: Qt.AlignTop
                     spacing: 6
                     Text { text: "Settings"; font.family: root.font.family; font.pixelSize: Math.round(20 * root.fontScale); font.bold: true; color: root.palette.windowText; Layout.bottomMargin: 12 }
                     Repeater {
-                        model: ["Network","Bluetooth","Audio","Theme"]
+                        model: ["Network","Bluetooth","Audio","Theme","Wallpaper"]
                         Pill {
                             required property string modelData
                             text: modelData; selected: root.page === text
@@ -225,7 +232,7 @@ Control {
                         }
                     }
                 }
-                Rectangle { implicitWidth: 1; Layout.fillHeight: true; color: root.palette.mid }
+                Rectangle { Layout.minimumWidth: 1; Layout.maximumWidth: 1; Layout.fillHeight: true; color: root.palette.mid }
                 ColumnLayout {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     RowLayout {
@@ -240,8 +247,58 @@ Control {
                         }
                         Pill { text: "Refresh"; enabled: !root.busy; onClicked: root.load(root.page) }
                     }
+                    Repeater {
+                        model: root.page === "Wallpaper" ? ["Images", "Live"] : []
+                        RowLayout {
+                            required property string modelData
+                            id: folderRow
+                            Layout.fillWidth: true
+                            function save() { root.load("Wallpaper", ["folder", modelData, pathField.text]) }
+                            Connections {
+                                target: root
+                                function onFolderSaved(kind) {
+                                    if (kind === folderRow.modelData) pathField.text = root.folders[kind]
+                                }
+                            }
+                            Text {
+                                text: folderRow.modelData
+                                Layout.preferredWidth: 62
+                                font: root.font
+                                color: root.palette.windowText
+                            }
+                            TextField {
+                                id: pathField
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                selectByMouse: true
+                                readonly property string savedPath: root.folders[folderRow.modelData] || ""
+                                text: savedPath
+                                onSavedPathChanged: text = savedPath
+                                placeholderText: "Clear to restore default"
+                                onAccepted: folderRow.save()
+                                color: root.palette.text
+                                background: Rectangle {
+                                    radius: 7
+                                    color: root.palette.base
+                                    border.color: pathField.activeFocus ? root.palette.highlight : root.palette.mid
+                                }
+                            }
+                            Pill {
+                                text: "Save"
+                                enabled: !root.busy && pathField.text !== root.folders[folderRow.modelData]
+                                onClicked: folderRow.save()
+                            }
+                        }
+                    }
                     ListView {
                         id: list
+                        Text {
+                            anchors.centerIn: parent
+                            visible: root.page === "Wallpaper" && !root.busy && !list.count
+                            text: "No wallpapers found in these folders"
+                            color: root.palette.dark
+                            font: root.font
+                        }
                         Layout.fillWidth: true; Layout.fillHeight: true
                         clip: true; spacing: 6; model: root.rows
                         boundsBehavior: Flickable.StopAtBounds
@@ -257,6 +314,16 @@ Control {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Rectangle { width: 7; height: 7; radius: 4; color: row.d.active ? root.palette.highlight : root.palette.mid }
+                                    Image {
+                                        visible: !!row.d.preview
+                                        source: row.d.preview || ""
+                                        sourceSize: Qt.size(128, 80)
+                                        asynchronous: true
+                                        Layout.preferredWidth: 64
+                                        Layout.preferredHeight: 40
+                                        fillMode: Image.PreserveAspectCrop
+                                        clip: true
+                                    }
                                     ColumnLayout {
                                         spacing: 2; Layout.fillWidth: true
                                         Text { text: row.d.title; textFormat: Text.PlainText; color: root.palette.windowText; font.family: root.font.family; font.pixelSize: Math.round(14 * root.fontScale); Layout.fillWidth: true; elide: Text.ElideRight }

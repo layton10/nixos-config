@@ -6,7 +6,7 @@ import Quickshell.Io
 PanelWindow {
     id: panel
     property bool readyToShow: false
-    property bool opened: Quickshell.env("ORBIT_PRELOAD") !== "1"
+    property bool opened: Quickshell.env("QUICKLAUNCHER_PRELOAD") !== "1"
     visible: readyToShow && opened
 
     function showLauncher() {
@@ -22,7 +22,7 @@ PanelWindow {
     }
 
     IpcHandler {
-        target: "orbit"
+        target: "quicklauncher"
         function toggle(): void {
             if (panel.opened) panel.opened = false
             else panel.showLauncher()
@@ -65,7 +65,7 @@ PanelWindow {
             menu.theme = colors
             readyToShow = true
         } catch (error) {
-            console.warn("Orbit GTK palette:", error)
+            console.warn("Quicklauncher GTK palette:", error)
         }
     }
 
@@ -81,7 +81,7 @@ PanelWindow {
     color: "transparent"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
-    WlrLayershell.namespace: "orbit"
+    WlrLayershell.namespace: "quicklauncher"
     readonly property var helper: ["python3", Quickshell.shellPath("backend.py")]
     Process {
         id: job

@@ -34,6 +34,7 @@ in {
         mpvpaper
         inotify-tools
         coreutils
+        diffutils
         procps
         bash
       ];
@@ -57,16 +58,21 @@ in {
               ORIGINAL_PATH="$(cat "$THEME_FILE")"
               FILENAME="''${ORIGINAL_PATH##*/}"
               CACHED="$CACHE_DIR/''${FILENAME}"
-              if [[ ! -f "$CACHED" ]]; then
-                if [[ -f "$ORIGINAL_PATH" ]]; then
-                  rm -f "$CACHE_DIR"/*
-                  cp "$ORIGINAL_PATH" "$CACHED"
-                  echo "$CACHED"
+              if [[ -f "$ORIGINAL_PATH" ]] && ! cmp -s -- "$ORIGINAL_PATH" "$CACHED"; then
+                if cp -- "$ORIGINAL_PATH" "$CACHE_DIR/.pending" &&
+                   mv -f -- "$CACHE_DIR/.pending" "$CACHED"; then
+                  for old in "$CACHE_DIR"/*; do
+                    [[ "$old" == "$CACHED" ]] || rm -f -- "$old"
+                  done
                 else
-                  echo "$DEFAULT_WALLPAPER"
+                  echo "$ORIGINAL_PATH"
+                  return
                 fi
-              else
+              fi
+              if [[ -f "$CACHED" ]]; then
                 echo "$CACHED"
+              else
+                echo "$DEFAULT_WALLPAPER"
               fi
             else
               echo "$DEFAULT_WALLPAPER"

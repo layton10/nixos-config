@@ -226,6 +226,66 @@ def change(op, *args):
         raise ValueError("Unknown operation")
 
 
+wallpaper_file = home / ".config/system/wallpaper"
+folder_file = home / ".cache/wallpaper/.quicklauncher-folders.json"
+defaults = {"Images": "~/pictures/wallpapers", "Live": "~/videos/live-wallpapers"}
+extensions = {
+    "Images": ".jpg .jpeg .png .webp .bmp .avif .jxl .tif .tiff .heic".split(),
+    "Live": ".mp4 .mkv .webm .mov .avi .gif .m4v .mpg .mpeg .wmv .ogv".split(),
+}
+
+
+def wallpapers(result, *action):
+    folders = defaults.copy()
+    if folder_file.is_file():
+        folders.update(json.loads(folder_file.read_text()))
+    result["folders"] = folders
+    if action and action[0] == "folder":
+        _, kind, value = action
+        value = value.strip()
+        if value:
+            directory = Path(value).expanduser()
+            if not directory.is_absolute() or not directory.is_dir():
+                raise ValueError("Enter an existing absolute path or a path starting with ~/.")
+            if not os.access(directory, os.R_OK | os.X_OK):
+                raise ValueError("Cannot read this directory.")
+        updated = dict(folders, **{kind: value or defaults[kind]})
+        folder_file.parent.mkdir(parents=True, exist_ok=True)
+        temp = folder_file.with_suffix(".tmp")
+        temp.write_text(json.dumps(updated))
+        temp.replace(folder_file)
+        result["folders"] = folders = updated
+        result["saved"] = kind
+    elif action:
+        _, filename = action
+        path = Path(filename)
+        if not path.is_file() or not os.access(path, os.R_OK) or "\n" in filename:
+            raise ValueError("Cannot use this wallpaper. Check the file and refresh.")
+        wallpaper_file.parent.mkdir(parents=True, exist_ok=True)
+        # Keep the inode watched by the wallpaper service.
+        wallpaper_file.write_text(filename + "\n")
+
+    current = wallpaper_file.read_text().rstrip("\n") if wallpaper_file.exists() else ""
+    items = []
+    messages = []
+    for kind in defaults:
+        directory = Path(folders[kind]).expanduser()
+        try:
+            files = sorted((p for p in directory.iterdir() if not p.name.startswith(".")
+                            and p.suffix.lower() in extensions[kind] and p.is_file()),
+                           key=lambda p: p.name.casefold())
+        except OSError:
+            messages.append(kind + " folder unavailable.")
+            continue
+        for path in files:
+            active = str(path) == current
+            items.append(dict(title=path.name, detail=kind, active=active,
+                              button="" if active else "Apply", action=["wallpaper", str(path)],
+                              preview=path.as_uri() if kind == "Images" else ""))
+    result["items"] = items
+    result["error"] = " ".join(messages)
+
+
 def main(page, *action):
     if page == "launch":
         from gi.repository import Gio
@@ -235,9 +295,12 @@ def main(page, *action):
         return
     result = dict(page=page, error="")
     try:
-        if action:
-            change(*action)
-        result["items"] = apps() if page == "Apps" else pages[page]() if page in pages else []
+        if page == "Wallpaper":
+            wallpapers(result, *action)
+        else:
+            if action:
+                change(*action)
+            result["items"] = apps() if page == "Apps" else pages[page]() if page in pages else []
     except Exception as exc:
         result["error"] = str(exc)
     print(json.dumps(result), flush=True)
