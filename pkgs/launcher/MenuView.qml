@@ -36,7 +36,10 @@ Control {
     signal folderSaved(string kind)
     property var iconLookup: app => ""
     property bool busy: false
+    property bool catalogReady: false
     property var apps: []
+    readonly property var programs: apps.filter(a => !a.game)
+    readonly property var games: apps.filter(a => a.game)
     property var rows: []
     property var folders: ({})
     property string page: "Apps"
@@ -49,8 +52,8 @@ Control {
         "Bluetooth":["Pair devices","blueman-manager"], "Audio":["Mixer","pavucontrol"]})
     readonly property var results: {
         const term = search.text.trim().toLowerCase()
-        return apps.filter(a => (tab === 2 || a.game === (tab === 1))
-            && (a.title + " " + a.keywords + " " + a.id).toLowerCase().includes(term))
+        const group = tab === 2 ? apps : tab === 1 ? games : programs
+        return term ? group.filter(a => a.searchText.includes(term)) : group
     }
     function load(name, action = []) {
         if (busy) return
@@ -64,11 +67,6 @@ Control {
     function receive(data) {
         try {
             const response = JSON.parse(data)
-            if (response.page === "Apps") {
-                if (response.items) apps = response.items
-                if (response.error && !settings) error = response.error
-                return
-            }
             if (response.page !== page && response.page !== "Session") return
             if (response.folders && response.items) {
                 folders = response.folders
@@ -210,7 +208,7 @@ Control {
                 }
                 Text {
                     anchors.centerIn: parent; color: root.palette.dark; visible: !grid.count
-                    text: root.busy ? "Loading…" : "No matches"
+                    text: !root.catalogReady || root.busy ? "Loading…" : "No matches"
                 }
             }
             RowLayout {

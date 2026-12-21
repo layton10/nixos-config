@@ -94,18 +94,30 @@ def watch():
         if pending is None:
             pending = GLib.timeout_add(250, update)
 
-    def requested(fd, condition):
-        nonlocal pending
-        data = os.read(fd, 4096)
-        if not data:
-            return False
-        if pending is not None:
-            GLib.source_remove(pending)
-        update(fresh=True)
+    # Profile symlink swaps can bypass GIO directory notifications on NixOS.
+    def signature():
+        stamp = []
+        for base in dict.fromkeys(shares):
+            try:
+                info = (base / "applications").stat()
+                stamp.append((info.st_dev, info.st_ino, info.st_mtime_ns))
+            except OSError:
+                stamp.append(None)
+        return stamp
+
+    last = signature()
+
+    def check_profiles():
+        nonlocal last
+        current = signature()
+        if current != last:
+            last = current
+            if pending is not None:
+                GLib.source_remove(pending)
+            update(fresh=True)
         return True
 
-    GLib.io_add_watch(sys.stdin.fileno(), GLib.PRIORITY_DEFAULT,
-                      GLib.IO_IN | GLib.IO_HUP, requested)
+    GLib.timeout_add_seconds(15, check_profiles)
     monitor.connect("changed", changed)
     update()
     GLib.MainLoop().run()
