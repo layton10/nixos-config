@@ -107,6 +107,39 @@
 
       hostDict = builtins.fromJSON (builtins.readFile ./hosts/hosts.json);
 
+      installerPython = pkgs-stable.python3.withPackages (ps: [ ps.pexpect ]);
+
+      bitwardenLogin = pkgs-stable.writeScriptBin "installer-bitwarden-login" (
+        "#!${installerPython}/bin/python3\n" + builtins.readFile ./bin/nix/bitwarden-login.py
+      );
+
+      install = pkgs-stable.writeShellApplication {
+        name = "install";
+        runtimeInputs = (with pkgs-stable; [
+          newt
+          git
+          jq
+          yq-go
+          bitwarden-cli
+          sops
+          ssh-to-age
+          openssh
+          util-linux
+          coreutils
+          findutils
+          gnugrep
+          gnused
+          gawk
+          mkpasswd
+        ]) ++ [ bitwardenLogin ];
+        text = lib.removePrefix "#!/usr/bin/env bash\n" (builtins.readFile ./bin/nix/install.sh);
+      };
+
+      installerApp = {
+        type = "app";
+        program = "${install}/bin/install";
+      };
+
       buildConfig = name: channel: mkHost {
         hostname = name;
         pkgs = if channel == "stable" then pkgs-stable else pkgs-unstable;
@@ -123,17 +156,11 @@
 
       formatter.${system} = nixpkgs.legacyPackages.${system}.nixfmt-tree;
 
-      apps.${system}.default =
-        let
-          install = pkgs-stable.writeShellApplication {
-            name = "install";
-            runtimeInputs = [ pkgs-stable.git ];
-            text = builtins.readFile ./bin/nix/install.sh;
-          };
-        in
-        {
-          type = "app";
-          program = "${install}/bin/install";
-        };
+      packages.${system}.install = install;
+
+      apps.${system} = {
+        default = installerApp;
+        install = installerApp;
+      };
     };
 }

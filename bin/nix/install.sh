@@ -27,13 +27,15 @@ emptyscale=white,gray
 fullscale=black,cyan
 '
 
-REPO_URL="https://github.com/hashedslasher/nixos-config.git"
-DEFAULT_HM_URL="https://gitlab.com/hashedslasher/home-manager-config.git"
+REPO_URL="https://github.com/layton10/nixos-config.git"
+DEFAULT_HM_URL="https://gitlab.com/layton10/home-manager-config.git"
 
 WORKDIR="/tmp/nixos-install"
 FLAKE_DIR="/mnt/etc/nixos"
 
 TTY_PALETTE_CHANGED=false
+SOPS_SESSION_DIR=""
+STAGED_SSH_DIR=""
 TTY_RESTORE_BLACK="000000"
 
 console_default_black() {
@@ -54,10 +56,23 @@ console_default_black() {
     printf '%s' "$rgb"
 }
 
+close_bitwarden() {
+    if [[ -n "$SOPS_SESSION_DIR" && -d "$SOPS_SESSION_DIR/bitwarden" ]]; then
+        BITWARDENCLI_APPDATA_DIR="$SOPS_SESSION_DIR/bitwarden" bw logout --nointeraction >/dev/null 2>&1 || true
+        rm -rf -- "$SOPS_SESSION_DIR/bitwarden"
+    fi
+    unset BW_SESSION BITWARDENCLI_APPDATA_DIR
+}
+
 cleanup() {
     if [[ "$TTY_PALETTE_CHANGED" == true ]]; then
         printf '\033]P0%s\033[0m' "$TTY_RESTORE_BLACK" > /dev/tty || true
     fi
+    close_bitwarden || true
+    if [[ -n "$SOPS_SESSION_DIR" ]]; then
+        rm -rf -- "$SOPS_SESSION_DIR" || true
+    fi
+    unset SOPS_AGE_KEY_FILE
     echo "Cleaning up..."
 }
 trap cleanup EXIT
@@ -79,6 +94,11 @@ if [[ "${TERM:-}" == linux && -t 1 ]]; then
     fi
 fi
 
+if (( EUID != 0 )); then
+    whiptail --title "Error" --msgbox "Run the installer as root (sudo)." 10 60
+    exit 1
+fi
+
 whiptail --title "Initialization" --msgbox "Cloning $REPO_URL" 15 60
 rm -rf "$WORKDIR"
 git clone "$REPO_URL" "$WORKDIR"
@@ -90,7 +110,7 @@ CREATE_OPT="Create host from profile template"
 
 if [ ${#hosts[@]} -gt 0 ]; then
     for host in "${hosts[@]}"; do
-        if [[ -s "$WORKDIR/$host/default.nix" ]]; then
+        if [[ -s "$WORKDIR/hosts/$host/default.nix" ]]; then
             MENU_OPTIONS+=("$host" "")
         fi
     done
@@ -111,65 +131,97 @@ else
 fi
 
 handle_sops() {
-    session_key=$(whiptail --passwordbox "Enter Bitwarden Master Password to unlock SOPS:" 15 50 3>&1 1>&2 2>&3) || return 1
-    
-    if ! BW_SESSION=$(bw unlock "$session_key" --raw) || [[ -z "$BW_SESSION" ]]; then
+    local target_host existing_key existing_pub host_age_pub
+    local secrets_yaml sops_yaml decrypted_yaml updated_yaml temporary_config temporary_encrypted
+
+    if [[ -n "$SOPS_SESSION_DIR" ]]; then
+        close_bitwarden
+        rm -rf -- "$SOPS_SESSION_DIR" || return 1
+    fi
+    SOPS_SESSION_DIR=$(mktemp -d "${TMPDIR:-/tmp}/nixos-sops.XXXXXXXX") || return 1
+    STAGED_SSH_DIR="$SOPS_SESSION_DIR/ssh"
+    mkdir -m 700 "$STAGED_SSH_DIR" "$SOPS_SESSION_DIR/bitwarden" || return 1
+
+    export BITWARDENCLI_APPDATA_DIR="$SOPS_SESSION_DIR/bitwarden"
+    unset BW_SESSION
+    if ! BW_SESSION=$(installer-bitwarden-login) || [[ -z "$BW_SESSION" ]]; then
         unset BW_SESSION
-        whiptail --msgbox "Invalid password or unable to connect to BitWarden" 15 50
         return 1
     fi
     export BW_SESSION
-    
-    bw get password SOPS > /tmp/age-key.txt
-    
-    PERSIST_SSH_DIR="/mnt/persist/etc/ssh"
-    mkdir -p "$PERSIST_SSH_DIR"
-    
-    SECRETS_YAML="$WORKDIR/secrets.yaml"
-    SOPS_YAML="$WORKDIR/.sops.yaml"
-    export SOPS_AGE_KEY_FILE=/tmp/age-key.txt
-    
-    local target_host="$host_choice"
+
+    export SOPS_AGE_KEY_FILE="$SOPS_SESSION_DIR/age-key.txt"
+    if ! (umask 077; bw get password SOPS --raw --nointeraction > "$SOPS_AGE_KEY_FILE") || [[ ! -s "$SOPS_AGE_KEY_FILE" ]]; then
+        close_bitwarden
+        whiptail --title "Bitwarden" --msgbox "Unable to retrieve the SOPS vault item." 10 60
+        return 1
+    fi
+    close_bitwarden
+
+    secrets_yaml="$WORKDIR/secrets/secrets.yaml"
+    sops_yaml="$WORKDIR/.sops.yaml"
+    decrypted_yaml="$SOPS_SESSION_DIR/decrypted.yaml"
+    updated_yaml="$SOPS_SESSION_DIR/updated.yaml"
+    temporary_config="$SOPS_SESSION_DIR/sops-config.yaml"
+    temporary_encrypted="$SOPS_SESSION_DIR/encrypted.yaml"
+
+    target_host="$host_choice"
     if [[ "$target_host" == "$CREATE_OPT" ]]; then
-        target_host=$(whiptail --inputbox "Enter hostname for new host (needed for SOPS)" 8 39 --title "Hostname" 3>&1 1>&2 2>&3) || return 1
-        # Export this so create_host doesn't have to ask again
-        export PREFILLED_HOSTNAME="$target_host" 
+        target_host=$(whiptail --inputbox "Enter hostname for new host (needed for SOPS)" 10 50 --title "Hostname" 3>&1 1>&2 2>&3) || return 1
+        if [[ ! "$target_host" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$ || -e "$WORKDIR/hosts/$target_host" ]]; then
+            whiptail --title "Hostname" --msgbox "Enter a valid unused hostname." 10 60
+            return 1
+        fi
+        PREFILLED_HOSTNAME="$target_host"
     fi
 
     whiptail --infobox "Checking SOPS for existing host keys for $target_host..." 15 50
-    EXISTING_KEY=$(sops -d --extract "[\"hosts\"][\"$target_host\"][\"private_key\"]" "$SECRETS_YAML" 2>/dev/null || true)
-    
-    if [[ -n "$EXISTING_KEY" ]]; then
+    if ! (umask 077; sops decrypt "$secrets_yaml" > "$decrypted_yaml"); then
+        whiptail --title "SOPS" --msgbox "Unable to decrypt the repository secrets with the retrieved age key." 12 65
+        return 1
+    fi
+
+    existing_key=$(TARGET_HOST="$target_host" yq eval -r '.hosts[strenv(TARGET_HOST)].private_key // ""' "$decrypted_yaml") || return 1
+    existing_pub=$(TARGET_HOST="$target_host" yq eval -r '.hosts[strenv(TARGET_HOST)].public_key // ""' "$decrypted_yaml") || return 1
+
+    if [[ -n "$existing_key" || -n "$existing_pub" ]]; then
+        if [[ -z "$existing_key" || -z "$existing_pub" ]]; then
+            whiptail --title "SOPS" --msgbox "The stored host key pair is incomplete. Restore the missing key before proceeding." 12 65
+            return 1
+        fi
         whiptail --infobox "Existing keys found for $target_host. Restoring..." 15 50
-        echo "$EXISTING_KEY" > "$PERSIST_SSH_DIR/ssh_host_ed25519_key"
-        sops -d --extract "[\"hosts\"][\"$target_host\"][\"public_key\"]" "$SECRETS_YAML" > "$PERSIST_SSH_DIR/ssh_host_ed25519_key.pub"
-        
-        chmod 600 "$PERSIST_SSH_DIR/ssh_host_ed25519_key"
-        chmod 644 "$PERSIST_SSH_DIR/ssh_host_ed25519_key.pub"
+        (umask 077; printf '%s\n' "$existing_key" > "$STAGED_SSH_DIR/ssh_host_ed25519_key") || return 1
+        printf '%s\n' "$existing_pub" > "$STAGED_SSH_DIR/ssh_host_ed25519_key.pub" || return 1
     else
         whiptail --infobox "No existing keys found for $target_host. Generating new pair..." 15 50
-        ssh-keygen -t ed25519 -f "$PERSIST_SSH_DIR/ssh_host_ed25519_key" -N ""
-        
-        NEW_PRIVATE=$(cat "$PERSIST_SSH_DIR/ssh_host_ed25519_key")
-        NEW_PUBLIC=$(cat "$PERSIST_SSH_DIR/ssh_host_ed25519_key.pub")
-        HOST_AGE_PUB=$(ssh-to-age -i "$PERSIST_SSH_DIR/ssh_host_ed25519_key.pub")
-        
-        sops -d "$SECRETS_YAML" | \
-        yq eval ".hosts.\"$target_host\" = {\"private_key\": \"$NEW_PRIVATE\", \"public_key\": \"$NEW_PUBLIC\"}" - | \
-        sops --encrypt /dev/stdin > "$SECRETS_YAML.tmp"
-        
-        mv "$SECRETS_YAML.tmp" "$SECRETS_YAML"
-        
-        if ! grep -q "$HOST_AGE_PUB" "$SOPS_YAML"; then
-            yq eval ".keys += {\"$target_host\": \"$HOST_AGE_PUB\"}" -i "$SOPS_YAML"
-            yq eval ".creation_rules[0].key_groups[0].age += [\"$HOST_AGE_PUB\"]" -i "$SOPS_YAML"
+        ssh-keygen -t ed25519 -f "$STAGED_SSH_DIR/ssh_host_ed25519_key" -N "" || return 1
+
+        if ! (umask 077; TARGET_HOST="$target_host" \
+            PRIVATE_KEY_FILE="$STAGED_SSH_DIR/ssh_host_ed25519_key" \
+            PUBLIC_KEY_FILE="$STAGED_SSH_DIR/ssh_host_ed25519_key.pub" \
+            yq eval '.hosts[strenv(TARGET_HOST)] = {"private_key": load_str(strenv(PRIVATE_KEY_FILE)), "public_key": load_str(strenv(PUBLIC_KEY_FILE))}' \
+                "$decrypted_yaml" > "$updated_yaml"); then
+            return 1
         fi
-        
-        sops updatekeys "$SECRETS_YAML" -y
-        
-        git -C "$WORKDIR" add secrets.yaml .sops.yaml
+        host_age_pub=$(ssh-to-age -i "$STAGED_SSH_DIR/ssh_host_ed25519_key.pub") || return 1
+        cp "$sops_yaml" "$temporary_config" || return 1
+        if ! grep -Fq "$host_age_pub" "$temporary_config"; then
+            HOST_AGE_PUB="$host_age_pub" yq eval -i '.creation_rules[0].key_groups[0].age += [strenv(HOST_AGE_PUB)]' "$temporary_config" || return 1
+        fi
+        if ! (cd "$WORKDIR" && sops --config "$temporary_config" encrypt --filename-override secrets/secrets.yaml < "$updated_yaml" > "$temporary_encrypted"); then
+            whiptail --title "SOPS" --msgbox "Unable to encrypt the updated host keys." 10 60
+            return 1
+        fi
+        mv "$temporary_encrypted" "$secrets_yaml" || return 1
+        mv "$temporary_config" "$sops_yaml" || return 1
+        git -C "$WORKDIR" add secrets/secrets.yaml .sops.yaml || return 1
         git -C "$WORKDIR" commit -m "vault: backup ssh keys and register age key for $target_host" || true
     fi
+
+    chmod 600 "$STAGED_SSH_DIR/ssh_host_ed25519_key" || return 1
+    chmod 644 "$STAGED_SSH_DIR/ssh_host_ed25519_key.pub" || return 1
+    rm -f -- "$SOPS_AGE_KEY_FILE" "$decrypted_yaml" "$updated_yaml" || return 1
+    unset SOPS_AGE_KEY_FILE
     return 0
 }
 
@@ -191,6 +243,13 @@ fi
 hashed_password_str=""
 
 if [[ "$IS_OWNER" == false ]]; then
+    if [[ -n "$SOPS_SESSION_DIR" ]]; then
+        close_bitwarden
+        rm -rf -- "$SOPS_SESSION_DIR"
+        SOPS_SESSION_DIR=""
+        STAGED_SSH_DIR=""
+    fi
+    unset BW_SESSION SOPS_AGE_KEY_FILE BITWARDENCLI_APPDATA_DIR
     while true; do
         password=$(whiptail --passwordbox "Enter a password for $user_name (Outsider Setup):" 15 50 3>&1 1>&2 2>&3) || {
             whiptail --msgbox "You must set a password to avoid being locked out." 15 50
@@ -200,7 +259,7 @@ if [[ "$IS_OWNER" == false ]]; then
         password_check=$(whiptail --passwordbox "Confirm password:" 15 50 3>&1 1>&2 2>&3) || continue
         
         if [[ "$password" == "$password_check" && -n "$password" ]]; then
-            hash=$(nix run nixpkgs#mkpasswd -- -m SHA-512 "$password")
+            hash=$(printf '%s\n' "$password" | mkpasswd -m SHA-512 --stdin)
             hashed_password_str="hashedPassword = \"$hash\";"
             break
         else
@@ -211,9 +270,7 @@ fi
 
 DRIVE_ARRAY=()
 while read -r name size type; do
-    if [[ "$type" == "part" ]]; then
-        DRIVE_ARRAY+=(" $name" "$size")
-    elif [[ "$type" == "disk" ]]; then
+    if [[ "$type" == "disk" ]]; then
         DRIVE_ARRAY+=("$name" "$size")
     fi
 done < <(lsblk -lno NAME,SIZE,TYPE)
@@ -224,7 +281,7 @@ if [[ ${#DRIVE_ARRAY[@]} -eq 0 ]]; then
 fi
 
 disk_name=$(whiptail --title "Disk Selection" \
-                  --menu "Choose a drive or partition:" \
+                  --menu "Choose a disk:" \
                   15 50 6 \
                   "${DRIVE_ARRAY[@]}" \
                   3>&1 1>&2 2>&3) || exit 1
@@ -243,6 +300,11 @@ create_host() {
         host_name=$(whiptail --inputbox "Enter hostname for new host" 8 39 --title "Hostname" 3>&1 1>&2 2>&3) || exit 1
     fi
 
+    if [[ ! "$host_name" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$ || -e "$WORKDIR/hosts/$host_name" ]]; then
+        whiptail --title "Hostname" --msgbox "Enter a valid unused hostname." 10 60
+        exit 1
+    fi
+
     channel_val=$(whiptail --title "Packages" \
         --menu "Select primary package type" 20 60 10 \
         "stable" "" \
@@ -250,14 +312,14 @@ create_host() {
         3>&1 1>&2 2>&3) || exit 1
 
     jq --arg h "$host_name" --arg c "$channel_val" \
-        '.[$h] = $c' "$WORKDIR/hosts.json" >"$WORKDIR/hosts.tmp.json" &&
-        mv "$WORKDIR/hosts.tmp.json" "$WORKDIR/hosts.json"
+        '.[$h] = $c' "$WORKDIR/hosts/hosts.json" >"$WORKDIR/hosts/hosts.tmp.json" &&
+        mv "$WORKDIR/hosts/hosts.tmp.json" "$WORKDIR/hosts/hosts.json"
 
-    mapfile -t profiles < <(find "$WORKDIR/profiles" -mindepth 1 -maxdepth 1 -type d -printf '%f\n')
+    mapfile -t profiles < <(find "$WORKDIR/profiles" -mindepth 1 -maxdepth 1 -type f -name '*.nix' -printf '%f\n' | sort)
     
     PROFILE_OPTS=()
     for prof in "${profiles[@]}"; do
-        PROFILE_OPTS+=("$prof" "")
+        PROFILE_OPTS+=("${prof%.nix}" "")
     done
 
     profile=$(whiptail --title "Profile selection" \
@@ -298,11 +360,11 @@ create_host() {
   imports = [
     ./hardware-configuration.nix
     ../../disk/btrfs-impermanence.nix
-    ../../profiles/$profile
+    ../../profiles/$profile.nix
   ];
 
   networking.hostName = "$host_name";
-  mySystem.installDisk = "$install_drive";
+  installDisk = "$install_drive";
 
   users.users.$user_name = {
     isNormalUser = true;
@@ -331,7 +393,7 @@ else
   fi
   
   HOST_DIR="$WORKDIR/hosts/$host_name"
-  sed -i "s|mySystem.installDisk = \".*\";|mySystem.installDisk = \"$install_drive\";|" "$HOST_DIR/default.nix"
+  sed -i "s|installDisk = \".*\";|installDisk = \"$install_drive\";|" "$HOST_DIR/default.nix"
   
   if [[ "$IS_OWNER" == false && -n "$hashed_password_str" ]]; then
       sed -i "s|hashedPassword = \".*\";|$hashed_password_str|" "$HOST_DIR/default.nix"
@@ -344,11 +406,23 @@ nixos-generate-config --show-hardware-config --no-filesystems >"$HOST_DIR/hardwa
 
 git -C "$WORKDIR" add .
 
+if ! configured_drive=$(nix eval --raw "$WORKDIR#nixosConfigurations.$host_name.config.installDisk") || [[ "$configured_drive" != "$install_drive" ]]; then
+    whiptail --title "Error" --msgbox "The evaluated installation disk does not match the selected disk. Aborting before formatting." 12 65
+    exit 1
+fi
+
 whiptail --title "Installing" --infobox "Formatting disk with Disko..." 15 50
 sudo nix --experimental-features "nix-command flakes" run github:nix-community/disko/latest -- \
     --yes-wipe-all-disks \
     --mode disko \
     --flake "$WORKDIR#$host_name"
+
+if [[ "$IS_OWNER" == true ]]; then
+    PERSIST_SSH_DIR="/mnt/persist/etc/ssh"
+    install -d -m 755 "$PERSIST_SSH_DIR"
+    install -m 600 "$STAGED_SSH_DIR/ssh_host_ed25519_key" "$PERSIST_SSH_DIR/ssh_host_ed25519_key"
+    install -m 644 "$STAGED_SSH_DIR/ssh_host_ed25519_key.pub" "$PERSIST_SSH_DIR/ssh_host_ed25519_key.pub"
+fi
 
 whiptail --title "Installing" --infobox "Installing NixOS..." 15 50
 mkdir -p /mnt/etc
