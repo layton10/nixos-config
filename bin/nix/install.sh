@@ -27,8 +27,8 @@ emptyscale=white,gray
 fullscale=black,cyan
 '
 
-REPO_URL="https://github.com/layton10/nixos-config.git"
-DEFAULT_HM_URL="https://gitlab.com/layton10/home-manager-config.git"
+REPO_URL="https://github.com/hashedslasher/nixos-config.git"
+DEFAULT_HM_URL="https://gitlab.com/hashedslasher/home-manager-config.git"
 
 WORKDIR="/tmp/nixos-install"
 FLAKE_DIR="/mnt/etc/nixos"
@@ -135,12 +135,12 @@ handle_sops() {
     local secrets_yaml sops_yaml decrypted_yaml updated_yaml temporary_config temporary_encrypted
 
     if [[ -n "$SOPS_SESSION_DIR" ]]; then
-        close_bitwarden
-        rm -rf -- "$SOPS_SESSION_DIR" || return 1
+        rm -rf -- "$SOPS_SESSION_DIR/ssh" "$SOPS_SESSION_DIR/age-key.txt"             "$SOPS_SESSION_DIR/decrypted.yaml" "$SOPS_SESSION_DIR/updated.yaml"             "$SOPS_SESSION_DIR/sops-config.yaml" "$SOPS_SESSION_DIR/encrypted.yaml" || return 1
+    else
+        SOPS_SESSION_DIR=$(mktemp -d "${TMPDIR:-/tmp}/nixos-sops.XXXXXXXX") || return 1
     fi
-    SOPS_SESSION_DIR=$(mktemp -d "${TMPDIR:-/tmp}/nixos-sops.XXXXXXXX") || return 1
     STAGED_SSH_DIR="$SOPS_SESSION_DIR/ssh"
-    mkdir -m 700 "$STAGED_SSH_DIR" "$SOPS_SESSION_DIR/bitwarden" || return 1
+    mkdir -p -m 700 "$STAGED_SSH_DIR" "$SOPS_SESSION_DIR/bitwarden" || return 1
 
     export BITWARDENCLI_APPDATA_DIR="$SOPS_SESSION_DIR/bitwarden"
     unset BW_SESSION

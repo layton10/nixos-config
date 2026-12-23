@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -50,6 +51,13 @@ def run_bw(args, env):
     )
 
 
+def report_failure(output, fallback):
+    if re.search(r"too many (?:login |authentication |sign[- ]in )?(?:attempts|requests)|rate[- ]limit|(?:http|status(?: code)?)\s*[:=]?\s*429",
+                 output or "", re.I):
+        raise LoginFailed("Bitwarden reports too many attempts or requests. Stop retrying and wait for the server restriction to clear.")
+    raise LoginFailed(fallback)
+
+
 def login_interactive(email, master_password, method, env):
     args = ["login", email]
     if method != "auto":
@@ -58,40 +66,43 @@ def login_interactive(email, master_password, method, env):
     child = pexpect.spawn("bw", args, env=child_env, encoding="utf-8",
                           codec_errors="replace", timeout=120, echo=False)
     try:
-        prompts = [
-            re.compile(r"master password\s*:", re.I),
-            re.compile(r"(?:two[- ]step login|verification|authentication|email|authenticator|new device|yubikey)[^:\r\n]*(?:code|token|otp)\s*:", re.I),
-            re.compile(r"two[- ]step login method\s*:", re.I),
-            re.compile(r"(?:captcha|additional authentication|client[_ ]secret)[^:\r\n]*:", re.I),
-            re.compile(r"email address\s*:", re.I),
-            pexpect.EOF,
-            pexpect.TIMEOUT,
-        ]
-        for _ in range(12):
-            event = child.expect(prompts)
-            if event == 0:
+        prompts = {
+            "master": re.compile(r"master password\s*:", re.I),
+            "code": re.compile(r"(?:two[- ]step login|verification|authentication|email|authenticator|new device|yubikey)[^:\r\n]*(?:code|token|otp)\s*:", re.I),
+            "method": re.compile(r"two[- ]step login method\s*:", re.I),
+            "challenge": re.compile(r"(?:captcha|additional authentication|client[_ ]secret)[^:\r\n]*:", re.I),
+            "email": re.compile(r"email address\s*:", re.I),
+            "eof": pexpect.EOF,
+            "timeout": pexpect.TIMEOUT,
+        }
+        while True:
+            names = list(prompts)
+            event = names[child.expect(list(prompts.values()))]
+            if event == "master":
+                del prompts[event]
                 child.sendline(master_password)
-            elif event == 1:
+            elif event == "code":
+                del prompts[event]
                 code = required("--passwordbox",
                                 "Enter the verification code requested by Bitwarden. "
                                 "Check your email or authenticator, or touch your YubiKey (OTP).")
                 child.sendline(code)
                 del code
-            elif event == 2:
+            elif event == "method":
                 raise LoginFailed("Bitwarden requires a two-step method. Retry and select an enabled method explicitly.")
-            elif event == 3:
+            elif event == "challenge":
                 raise LoginFailed("Bitwarden requested an additional authentication challenge. "
                                   "Retry using your personal API key if appropriate.")
-            elif event == 4:
+            elif event == "email":
+                del prompts[event]
                 child.sendline(email)
-            elif event == 5:
+            elif event == "eof":
                 child.close()
                 if child.exitstatus != 0:
-                    raise LoginFailed("Bitwarden login failed. Check the account, credentials, selected two-step method, and network connection.")
+                    report_failure(child.before, "Bitwarden login failed. Check the account, credentials, selected two-step method, and network connection.")
                 return
             else:
-                raise LoginFailed("Bitwarden login timed out or requested an unrecognized authentication prompt.")
-        raise LoginFailed("Bitwarden requested too many authentication prompts.")
+                report_failure(child.before, "Bitwarden did not finish authentication. The installer submits each credential only once; check the connection or retry with a fresh verification code.")
     finally:
         if child.isalive():
             child.close(force=True)
@@ -104,31 +115,42 @@ def main():
     env.pop("BW_CLIENTID", None)
     env.pop("BW_CLIENTSECRET", None)
 
-    method = dialog(
-        "--menu", "Select your Bitwarden sign-in method:", 19, 73,
-        ("6",
-         "auto", "Automatic / no preferred two-step method",
-         "0", "Authenticator app (TOTP)",
-         "1", "Email verification",
-         "3", "YubiKey OTP",
-         "api", "Personal API key (FIDO2/Duo/SSO accounts)"),
-    )
+    status = run_bw(["status", "--nointeraction"], env)
+    state = {}
+    if status.returncode == 0:
+        try:
+            state = json.loads(status.stdout)
+        except (ValueError, TypeError):
+            pass
 
-    if method == "api":
-        dialog("--msgbox", "Use your own personal Bitwarden API key obtained from your vault. "
-              "The master password is still required to unlock the vault.")
-        key_id = required("--inputbox", "Enter your personal API client ID:")
-        key_secret = required("--passwordbox", "Enter your personal API client secret:")
-        result = run_bw(["login", "--apikey", "--nointeraction"],
-                        dict(env, BW_CLIENTID=key_id, BW_CLIENTSECRET=key_secret))
-        del key_secret, key_id
-        if result.returncode:
-            raise LoginFailed("Bitwarden API key login failed.")
-        master_password = required("--passwordbox", "Enter your Bitwarden master password:")
+    if isinstance(state, dict) and state.get("status") in ("locked", "unlocked"):
+        master_password = required("--passwordbox", "Enter your Bitwarden master password to unlock the existing login:")
     else:
-        email = required("--inputbox", "Enter your Bitwarden account email:", 10)
-        master_password = required("--passwordbox", "Enter your Bitwarden master password:")
-        login_interactive(email, master_password, method, env)
+        method = dialog(
+            "--menu", "Select your Bitwarden sign-in method:", 19, 73,
+            ("6",
+             "auto", "Automatic / no preferred two-step method",
+             "0", "Authenticator app (TOTP)",
+             "1", "Email verification",
+             "3", "YubiKey OTP",
+             "api", "Personal API key (FIDO2/Duo/SSO accounts)"),
+        )
+
+        if method == "api":
+            dialog("--msgbox", "Use your own personal Bitwarden API key obtained from your vault. "
+                  "The master password is still required to unlock the vault.")
+            key_id = required("--inputbox", "Enter your personal API client ID:")
+            key_secret = required("--passwordbox", "Enter your personal API client secret:")
+            result = run_bw(["login", "--apikey", "--nointeraction"],
+                            dict(env, BW_CLIENTID=key_id, BW_CLIENTSECRET=key_secret))
+            del key_secret, key_id
+            if result.returncode:
+                report_failure(result.stdout + result.stderr, "Bitwarden API key login failed.")
+            master_password = required("--passwordbox", "Enter your Bitwarden master password:")
+        else:
+            email = required("--inputbox", "Enter your Bitwarden account email:", 10)
+            master_password = required("--passwordbox", "Enter your Bitwarden master password:")
+            login_interactive(email, master_password, method, env)
 
     result = run_bw(["unlock", "--passwordenv", "INSTALLER_BW_PASSWORD",
                      "--raw", "--nointeraction"],
@@ -136,7 +158,7 @@ def main():
     del master_password
     session = result.stdout.strip()
     if result.returncode or not session:
-        raise LoginFailed("Bitwarden login succeeded, but the vault could not be unlocked.")
+        report_failure(result.stdout + result.stderr, "Bitwarden login succeeded, but the vault could not be unlocked.")
     sys.stdout.write(session)
 
 
