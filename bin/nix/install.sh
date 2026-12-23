@@ -39,10 +39,10 @@ STAGED_SSH_DIR=""
 TTY_RESTORE_BLACK="000000"
 
 console_default_black() {
-    local color value rest rgb="" path
+    local color value _rest rgb="" path
     for color in red grn blu; do
         path="/sys/module/vt/parameters/default_$color"
-        if [[ ! -r "$path" ]] || ! IFS=, read -r value rest < "$path"; then
+        if [[ ! -r "$path" ]] || ! IFS=, read -r value _rest < "$path"; then
             printf '000000'
             return
         fi
@@ -135,12 +135,15 @@ handle_sops() {
     local secrets_yaml sops_yaml decrypted_yaml updated_yaml temporary_config temporary_encrypted
 
     if [[ -n "$SOPS_SESSION_DIR" ]]; then
-        rm -rf -- "$SOPS_SESSION_DIR/ssh" "$SOPS_SESSION_DIR/age-key.txt"             "$SOPS_SESSION_DIR/decrypted.yaml" "$SOPS_SESSION_DIR/updated.yaml"             "$SOPS_SESSION_DIR/sops-config.yaml" "$SOPS_SESSION_DIR/encrypted.yaml" || return 1
+        rm -rf -- "$SOPS_SESSION_DIR/ssh" "$SOPS_SESSION_DIR/age-key.txt" \
+            "$SOPS_SESSION_DIR/decrypted.yaml" "$SOPS_SESSION_DIR/updated.yaml" \
+            "$SOPS_SESSION_DIR/sops-config.yaml" "$SOPS_SESSION_DIR/encrypted.yaml" || return 1
     else
         SOPS_SESSION_DIR=$(mktemp -d "${TMPDIR:-/tmp}/nixos-sops.XXXXXXXX") || return 1
     fi
     STAGED_SSH_DIR="$SOPS_SESSION_DIR/ssh"
-    mkdir -p -m 700 "$STAGED_SSH_DIR" "$SOPS_SESSION_DIR/bitwarden" || return 1
+    (umask 077; mkdir -p "$STAGED_SSH_DIR" "$SOPS_SESSION_DIR/bitwarden") || return 1
+    chmod 700 "$STAGED_SSH_DIR" "$SOPS_SESSION_DIR/bitwarden" || return 1
 
     export BITWARDENCLI_APPDATA_DIR="$SOPS_SESSION_DIR/bitwarden"
     unset BW_SESSION
