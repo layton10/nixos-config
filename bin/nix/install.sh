@@ -1,16 +1,83 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export NEWT_COLORS='
+root=white,gray
+window=white,gray
+border=cyan,gray
+shadow=black,black
+title=white,gray
+button=black,cyan
+actbutton=black,cyan
+compactbutton=white,gray
+checkbox=white,gray
+actcheckbox=black,cyan
+entry=white,black
+disentry=lightgray,gray
+label=white,gray
+listbox=white,gray
+actlistbox=black,cyan
+sellistbox=black,cyan
+actsellistbox=black,cyan
+textbox=white,gray
+acttextbox=white,gray
+helpline=white,gray
+roottext=white,gray
+emptyscale=white,gray
+fullscale=black,cyan
+'
+
 REPO_URL="https://github.com/hashedslasher/nixos-config.git"
 DEFAULT_HM_URL="https://gitlab.com/hashedslasher/home-manager-config.git"
 
 WORKDIR="/tmp/nixos-install"
 FLAKE_DIR="/mnt/etc/nixos"
 
-cleanup () {
+TTY_PALETTE_CHANGED=false
+TTY_RESTORE_BLACK="000000"
+
+console_default_black() {
+    local color value rest rgb="" path
+    for color in red grn blu; do
+        path="/sys/module/vt/parameters/default_$color"
+        if [[ ! -r "$path" ]] || ! IFS=, read -r value rest < "$path"; then
+            printf '000000'
+            return
+        fi
+        if [[ ! "$value" =~ ^[0-9]{1,3}$ ]] || (( 10#$value > 255 )); then
+            printf '000000'
+            return
+        fi
+        printf -v value '%02x' "$((10#$value))"
+        rgb+="$value"
+    done
+    printf '%s' "$rgb"
+}
+
+cleanup() {
+    if [[ "$TTY_PALETTE_CHANGED" == true ]]; then
+        printf '\033]P0%s\033[0m' "$TTY_RESTORE_BLACK" > /dev/tty || true
+    fi
     echo "Cleaning up..."
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+if [[ "${TERM:-}" == linux && -t 1 ]]; then
+    tty_path=$(tty 2>/dev/null || true)
+    if [[ "$tty_path" =~ ^/dev/tty[0-9]+$ ]]; then
+        TTY_RESTORE_BLACK="${INSTALL_TTY_RESTORE_BLACK:-$(console_default_black)}"
+        if [[ ! "$TTY_RESTORE_BLACK" =~ ^[[:xdigit:]]{6}$ ]]; then
+            echo "Error: INSTALL_TTY_RESTORE_BLACK must be six hexadecimal RGB digits."
+            exit 1
+        fi
+        TTY_PALETTE_CHANGED=true
+        printf '\033]P0303030' > /dev/tty
+        export NEWT_COLORS="${NEWT_COLORS//,gray/,black}"
+    fi
+fi
 
 whiptail --title "Initialization" --msgbox "Cloning $REPO_URL" 15 60
 rm -rf "$WORKDIR"
@@ -64,7 +131,6 @@ handle_sops() {
     local target_host="$host_choice"
     if [[ "$target_host" == "$CREATE_OPT" ]]; then
         target_host=$(whiptail --inputbox "Enter hostname for new host (needed for SOPS)" 8 39 --title "Hostname" 3>&1 1>&2 2>&3) || return 1
-        # Export this so create_host doesn't have to ask again
         export PREFILLED_HOSTNAME="$target_host" 
     fi
 
@@ -210,6 +276,18 @@ create_host() {
         hm_activate_str="homeActivate = true;"
     fi
 
+    local state_version
+    if ! state_version=$(git ls-remote --heads --exit-code --sort=-v:refname https://github.com/NixOS/nixpkgs 'nixos-[0-9][0-9].[0-9][0-9]' \
+        | awk 'NR == 1 { sub(/^refs\/heads\/nixos-/, "", $2); print $2 }'); then
+        whiptail --title "Error" --msgbox "Unable to fetch the latest NixOS release." 10 60
+        exit 1
+    fi
+
+    if [[ ! "$state_version" =~ ^[0-9]{2}\.[0-9]{2}$ ]]; then
+        whiptail --title "Error" --msgbox "Invalid NixOS state version returned." 10 60
+        exit 1
+    fi
+
     mkdir -p "$WORKDIR/hosts/$host_name"
 
     cat <<EOF >"$WORKDIR/hosts/$host_name/default.nix"
@@ -234,10 +312,12 @@ create_host() {
 
   $persist_home_str
 
-  system.stateVersion = "25.05";
+  system.stateVersion = "$state_version";
 }
 EOF
 }
+
+
 
 if [[ "$host_choice" == "$CREATE_OPT" ]]; then
   create_host
@@ -298,3 +378,4 @@ EOF
 fi
 
 whiptail --title "Complete" --msgbox "Installation complete! You can now reboot." 15 50
+
