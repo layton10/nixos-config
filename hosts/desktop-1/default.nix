@@ -73,10 +73,6 @@ xdg.portal = {
     shell = pkgs.zsh;
   };
 
-  xdg.portal.configPackages = [
-    pkgs.kdePackages.plasma-bigscreen
-    pkgs.kdePackages.kwin
-  ];
   
   services.printing = {
     enable = true;
@@ -197,9 +193,6 @@ xdg.portal = {
     pkgs-stable.libimobiledevice
     pkgs-stable.hplip
     pkgs-stable.simple-scan
-    #kdePackages.plasma-bigscreen
-    #kdePackages.plasma-workspace
-    #kdePackages.kwin
     pkgs.polychromatic
     pkgs.kooha
     pkgs.xdg-desktop-portal-generic

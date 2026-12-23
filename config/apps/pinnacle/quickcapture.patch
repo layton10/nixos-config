@@ -1,0 +1,153 @@
+--- a/src/backend/udev.rs
++++ b/src/backend/udev.rs
+@@ -1627,6 +1627,8 @@
+                         &res,
+                         &pinnacle.loop_handle,
+                         cursor_ids,
++                        &output_render_elements,
++                        &pinnacle.display_handle,
+                     );
+                 }
+ 
+@@ -1860,12 +1862,30 @@
+     render_frame_result: &UdevRenderFrameResult<'a>,
+     loop_handle: &LoopHandle<'static, State>,
+     cursor_ids: Vec<Id>,
++    scene: &[OutputRenderElement<UdevRenderer<'a>>],
++    display: &DisplayHandle,
+ ) {
+     let span = tracy_client::span!("udev::handle_pending_screencopy");
+     span.emit_text(&output.name());
+ 
+     let screencopies =
+         output.with_state_mut(|state| state.screencopies.drain(..).collect::<Vec<_>>());
++
++    if screencopies.is_empty() {
++        return;
++    }
++
++    // Only match the layer of the Quickcapture instance that started this client.
++    let qc_layers = smithay::desktop::layer_map_for_output(output)
++        .layers()
++        .filter_map(|layer| {
++            let token = layer.namespace().strip_prefix("quickcapture-")?;
++            if token.len() != 36 || !token.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
++                return None;
++            }
++            Some((token.to_owned(), Id::from_wayland_resource(layer.wl_surface())))
++        })
++        .collect::<Vec<_>>();
+ 
+     for mut screencopy in screencopies {
+         assert_eq!(screencopy.output(), output);
+@@ -1961,6 +1981,44 @@
+             screencopy.damage(&damage);
+         }
+ 
++        let qc = (|| -> Option<_> {
++            use smithay::reexports::wayland_server::Resource;
++            if qc_layers.is_empty() {
++                return None;
++            }
++            let client = screencopy.buffer().client()?;
++            let pid = client.get_credentials(display).ok()?.pid;
++            let args = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
++            let name = std::str::from_utf8(args.split(|b| *b == 0).next()?).ok()?;
++            let key = name.strip_prefix("quickcapture-recorder-")?;
++            let (_, hidden) = qc_layers.iter().find(|(token, _)| token.as_str() == key)?;
++            if !scene.iter().any(|elem| elem.id() == hidden) {
++                return None;
++            }
++            let ack = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?)
++                .join(format!("quickcapture-{key}-{pid}.ready"));
++            Some((hidden, ack))
++        })();
++
++        // A primary plane may already contain the toolbar. Recompose the original
++        // scene in the capture buffer only, retaining the requested cursor policy.
++        macro_rules! capture_frame {
++            ($fb:expr, $ordinary:expr) => {{
++                if let Some((hidden, _)) = qc.as_ref() {
++                    let elements = scene.iter()
++                        .filter(|elem| elem.id() != *hidden &&
++                            (screencopy.overlay_cursor() || !cursor_ids.contains(elem.id())))
++                        .collect::<Vec<_>>();
++                    let mut tracker = OutputDamageTracker::from_output(output);
++                    let result = tracker.render_output(renderer, $fb, 0, &elements, CLEAR_COLOR)
++                        .map_err(|err| anyhow!("Quickcapture render error: {err:?}"))?;
++                    result.sync
++                } else {
++                    $ordinary
++                }
++            }};
++        }
++
+         let sync_point = if let Ok(mut dmabuf) = dmabuf::get_dmabuf(screencopy.buffer()).cloned() {
+             trace!("Dmabuf screencopy");
+ 
+@@ -1979,7 +2037,7 @@
+                     // just blit the whole output
+                     let mut framebuffer = renderer.bind(&mut dmabuf)?;
+ 
+-                    Ok(Some(render_frame_result.blit_frame_result(
++                    Ok(Some(capture_frame!(&mut framebuffer, render_frame_result.blit_frame_result(
+                         screencopy.physical_region().size,
+                         Transform::Normal,
+                         output.current_scale().fractional_scale(),
+@@ -1991,7 +2049,7 @@
+                         } else {
+                             Vec::new()
+                         },
+-                    )?))
++                    )?)))
+                 } else {
+                     // `RenderFrameResult::blit_frame_result` doesn't expose a way to
+                     // blit from a source rectangle, so blit into another buffer
+@@ -2009,7 +2067,7 @@
+                     let mut offscreen_fb = renderer.bind(&mut offscreen)?;
+ 
+                     // TODO: Figure out if this sync point needs waiting
+-                    let _ = render_frame_result.blit_frame_result(
++                    let _ = capture_frame!(&mut offscreen_fb, render_frame_result.blit_frame_result(
+                         untransformed_output_size,
+                         Transform::Normal,
+                         output.current_scale().fractional_scale(),
+@@ -2021,7 +2079,7 @@
+                         } else {
+                             Vec::new()
+                         },
+-                    )?;
++                    )?);
+ 
+                     let mut dmabuf_fb = renderer.bind(&mut dmabuf)?;
+ 
+@@ -2076,7 +2134,7 @@
+ 
+                     // Blit the entire output to `offscreen`.
+                     // Only the needed region will be copied below
+-                    let sync_point = render_frame_result.blit_frame_result(
++                    let sync_point = capture_frame!(&mut framebuffer, render_frame_result.blit_frame_result(
+                         untransformed_output_size,
+                         Transform::Normal,
+                         output.current_scale().fractional_scale(),
+@@ -2088,7 +2146,7 @@
+                         } else {
+                             Vec::new()
+                         },
+-                    )?;
++                    )?);
+ 
+                     // Can someone explain to me why it feels like some things are
+                     // arbitrarily `Physical` or `Buffer`
+@@ -2117,6 +2175,11 @@
+ 
+             res
+         };
++
++        if sync_point.is_ok() && let Some((_, path)) = &qc && !path.exists() {
++            // Never overwrite a pre-existing path. The UI stays hidden until this succeeds.
++            let _ = std::fs::File::create_new(path);
++        }
+ 
+         match sync_point {
+             Ok(Some(sync_point)) if !sync_point.is_reached() => {

@@ -21,7 +21,6 @@ in
     plymouth.enable = true;
     sddm.enable = true;
     thunar.enable = true;
-    walker.enable = true;
   };
   
   modules = {

@@ -19,7 +19,6 @@
     plymouth.enable = true;
     sddm.enable = true;
     thunar.enable = true;
-    walker.enable = true;
   };
   programs.steam.enable = true;  
   modules = {
@@ -50,6 +49,7 @@
   
   environment.systemPackages = [
     #Apps
+    (import ../pkgs/launcher/default.nix { pkgs = pkgs-unstable; })
     pkgs.mpv
     pkgs.wezterm
     pkgs.resources

@@ -19,7 +19,7 @@ outline = true                    # Override theme.outline for widgets (omit = i
 
 [widgets.custom-os]
 image = "/etc/xdg/assets/icon/NixOS_logo.svg"
-on_click = "walker"
+on_click = "/run/current-system/sw/bin/quicklauncher --show HDMI-A-1"
 outline_color = "subtle"  # Per-widget outline color: "subtle" | "accent" | "foreground" | "#rrggbb"
 
 [widgets.window_title]

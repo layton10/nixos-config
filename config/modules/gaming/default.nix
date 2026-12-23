@@ -26,9 +26,5 @@
       #});
     };
     hardware.steam-hardware.enable = true;
-    boot.blacklistedKernelModules = [
-      "xpad"
-      "hid_xpadneo"
-    ];
   };
 }

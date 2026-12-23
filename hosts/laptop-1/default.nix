@@ -28,7 +28,6 @@
     isAdminUser = true;
     homeActivate = true;
     hashedPassword = "$6$QFUo3vQDfJwjRXOb$65bJI4qOxKddTIsrXvSJcvQKhz9FlxI7v7aBtPSkgi6zsfNdlb6SDK622s5e8YXFcVAWGfFWLwNonfVuue4jU.";
-    #hashedPasswordFile = config.sops.secrets.layton-password.path;
     extraGroups = [
       "networkmanager"
       "qemu"

@@ -2,7 +2,8 @@ import os
 import re
 import shutil
 import signal
-import select
+import stat
+import fcntl
 import subprocess as sp
 import sys
 import tempfile
@@ -30,7 +31,9 @@ def stamp():
 
 
 def run(*cmd):
-    result = sp.run(cmd, capture_output=True, text=True)
+    log(f"Starting {cmd[0]}")
+    result = sp.run(cmd, capture_output=True, text=True, timeout=12 if cmd[0] in ("grim","pactl") else None)
+    log(f"{cmd[0]} exited {result.returncode}")
     if result.returncode:
         raise RuntimeError(result.stderr.strip()[-450:] or cmd[0] + " failed")
     return result.stdout.strip()
@@ -42,7 +45,9 @@ def geometry(rect):
 
 
 def selection(video):
+    log("Waiting for slurp selection")
     proc = sp.run(["slurp", "-f", "%x,%y %wx%h"], capture_output=True, text=True)
+    log(f"slurp exited {proc.returncode}")
     if proc.returncode:
         if proc.stderr.strip() and "cancel" not in proc.stderr.lower():
             raise RuntimeError(proc.stderr.strip())
@@ -70,6 +75,7 @@ def screenshot(args):
     finally:
         temp.unlink(missing_ok=True)
     try:
+        log(f"PNG written to {target}")
         with target.open("rb") as image:
             copied = sp.run(["wl-copy", "--type", "image/png"], stdin=image,
                             stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=3).returncode == 0
@@ -94,6 +100,8 @@ class Recording:
         VIDEOS.mkdir(parents=True, exist_ok=True)
         self.folder = Path(tempfile.mkdtemp(prefix=".capture-", dir=VIDEOS))
         self.target = VIDEOS / ("Recording_" + stamp() + ".mp4")
+        self.ack = None
+        self.confirmed = False
         self.parts = []
         self.children = []
         self.elapsed = 0
@@ -112,10 +120,25 @@ class Recording:
                 inputs += ["-filter_complex", "amix=inputs=2:duration=longest"]
             commands.append(ffmpeg(*inputs, "-ar", "48000", "-ac", "2", "-c:a", "aac",
                                    "-b:a", "192k", str(base.with_suffix(".m4a"))))
-        with (self.folder / "capture.log").open("ab") as log:
+        with (self.folder / "capture.log").open("ab") as recorder_log:
             for cmd in commands:
-                self.children.append(sp.Popen(cmd, stdin=sp.DEVNULL, stdout=log, stderr=log))
+                log(f"Starting {cmd[0]}")
+                token = os.environ.get("QUICKCAPTURE_LAYER_ID", "")
+                tagged = cmd[0] == "wf-recorder" and re.fullmatch(r"[0-9a-f-]{36}", token)
+                argv = ["quickcapture-recorder-" + token, *cmd[1:]] if tagged else cmd
+                proc = sp.Popen(argv, executable=cmd[0], stdin=sp.DEVNULL,
+                                stdout=recorder_log, stderr=recorder_log)
+                self.children.append(proc)
+                if tagged:
+                    self.ack = control_path().parent / f"quickcapture-{token}-{proc.pid}.ready"
+                    self.confirmed = False
         self.started = time.monotonic()
+
+    def excluded(self):
+        if self.ack and not self.confirmed and self.ack.is_file():
+            self.confirmed = True
+            log("Pinnacle confirmed toolbar exclusion")
+        return self.confirmed
 
     def duration(self):
         return self.elapsed + (time.monotonic() - self.started if self.started else 0)
@@ -133,6 +156,10 @@ class Recording:
                 proc.kill()
                 proc.wait()
         self.children.clear()
+        if self.ack:
+            self.ack.unlink(missing_ok=True)
+            self.ack = None
+        self.confirmed = False
 
     def pause(self):
         self.halt()
@@ -165,15 +192,25 @@ class Recording:
 
 
 def send(event, **data):
+    payload = json.dumps(dict(event=event, **data))
+    token = request.get("session")
+    if not token:
+        print(payload, flush=True)
+        return
+    log(f"Sending {event} to toolbar")
     try:
-        print(json.dumps(dict(event=event, **data)), flush=True)
-    except BrokenPipeError:
-        # Prevent a second failed flush during interpreter shutdown.
-        with open(os.devnull, "w") as sink:
-            os.dup2(sink.fileno(), sys.stdout.fileno())
-        log(f"Toolbar disconnected during {event}")
-        if event not in ("error", "saved", "cancelled"):
-            raise
+        reply = sp.run([os.environ["QUICKCAPTURE_QS"], "-p", os.environ["QUICKCAPTURE_CONFIG"],
+                        "ipc", "call", "quickcapture", "deliver", token, payload],
+                       capture_output=True, text=True, timeout=4)
+        if reply.returncode == 0 and reply.stdout.strip() == "accepted":
+            log(f"Toolbar accepted {event}")
+            return
+        problem = (reply.stderr or reply.stdout or "No acknowledgement").strip()[-400:]
+    except (OSError, sp.TimeoutExpired) as exc:
+        problem = str(exc)
+    log(f"Delivery failed for {event}: {problem}")
+    if event in ("recording", "paused"):
+        notify("Quickcapture " + event, "Toolbar unavailable. Run quickcapture --stop to save.")
 
 
 def log(message):
@@ -194,16 +231,61 @@ def capture_args(request, rect):
     return ["-o", request["output"]]
 
 
+def control_path():
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or Path.home() / ".cache") / "quickcapture-stop.fifo"
+
+
+def stop_active():
+    try:
+        fd = os.open(control_path(), os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+                return 1
+            os.write(fd, b"S")
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        log(f"No reachable recorder: {exc}")
+        return 1
+    log("Requested stop and save")
+    return 0
+
+
+def supervise():
+    # Only explicit toolbar actions are forwarded to the independent recorder.
+    commands = []
+    for sig in (signal.SIGUSR1, signal.SIGUSR2, signal.SIGWINCH):
+        signal.signal(sig, lambda number, frame: commands.append(number))
+    parent = os.getppid()
+    child = sp.Popen([sys.executable, __file__, "--backend", sys.argv[1]],
+                     start_new_session=True, stdin=sp.DEVNULL, stdout=sp.DEVNULL,
+                     stderr=sp.DEVNULL)
+    while child.poll() is None:
+        if commands:
+            child.send_signal(commands.pop(0))
+        if os.getppid() != parent:
+            log("Toolbar process exited; recorder remains available via --stop")
+            return 0
+        time.sleep(.04)
+    return child.returncode
+
+
 def serve(request):
-    rec = None
+    rec = control = lock = None
+    bound = False
     op = request["op"]
-    log(f"{op} on {request.get('output', '')}")
+    parent = os.getppid()
+    log(f"pid={os.getpid()} video={request.get('video')} region={request.get('region')} {op} on {request.get('output', '')}")
     try:
         # Start the process first. Allow the compositor to remove the toolbar.
         time.sleep(0.16)
         if op == "pick":
             video = request["video"]
-            rect = selection(video) if request["region"] else None
+            rect = request.get("rect") if request["region"] else None
+            if request["region"] and not rect:
+                if request.get("session"):
+                    raise ValueError("Missing area from toolbar")
+                rect = selection(video)
             if request["region"] and not rect:
                 send("cancelled")
                 return
@@ -217,29 +299,51 @@ def serve(request):
         if op != "start":
             raise ValueError("Unknown capture command")
 
-        # The QML process sends Linux signals only after the recording is ready.
+        path = control_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = path.with_suffix(".lock").open("a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Recording already active. Run quickcapture --stop to save it.")
+        path.unlink(missing_ok=True)
+        os.mkfifo(path, 0o600)
+        bound = True
+        control = os.open(path, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
         pending = []
         def enqueue(number, frame):
             pending.append(number)
-        for number in (signal.SIGUSR1, signal.SIGUSR2, signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+        for number in (signal.SIGUSR1, signal.SIGUSR2, signal.SIGWINCH, signal.SIGTERM, signal.SIGINT):
             signal.signal(number, enqueue)
         args = capture_args(request, request.get("rect"))
+        log(f"Recording source {args}")
         rec = Recording(args, request["system"], request["mic"])
         rec.start()
-        send("recording", seconds=0)
-        connection = select.poll()
-        connection.register(sys.stdout, select.POLLERR | select.POLLHUP)
+        time.sleep(.35)
+        if any(proc.poll() is not None for proc in rec.children):
+            detail = (rec.folder / "capture.log").read_text(errors="replace").strip()
+            raise RuntimeError(detail[-450:] or "Recorder failed to start")
+        send("recording", seconds=rec.duration(), excluded=rec.excluded())
         while True:
-            if connection.poll(0):
-                raise BrokenPipeError("Toolbar closed during recording")
+            if parent is not None and (parent == 1 or os.getppid() != parent):
+                parent = None
+                log("Recording session detached from toolbar")
+                notify("Quickcapture still active", "Press Print Screen or run quickcapture --stop to save.")
+            try:
+                if b"S" in os.read(control, 32):
+                    pending.insert(0, signal.SIGUSR2)
+            except BlockingIOError:
+                pass
             if any(p.poll() is not None for p in rec.children):
                 detail = (rec.folder / "capture.log").read_text(errors="replace").strip()
                 raise RuntimeError(detail[-450:] or "Recorder exited unexpectedly")
+            if rec.started and not rec.confirmed and rec.excluded():
+                send("excluded")
             if not pending:
                 time.sleep(0.04)
                 continue
             command = pending.pop(0)
-            if command == signal.SIGHUP:
+            if command == signal.SIGWINCH:
                 rec.halt()
                 shutil.rmtree(rec.folder)
                 send("cancelled")
@@ -251,7 +355,7 @@ def serve(request):
                 else:
                     time.sleep(0.16)
                     rec.start()
-                    send("recording", seconds=rec.elapsed)
+                    send("recording", seconds=rec.duration(), excluded=rec.excluded())
                 continue
             if rec.started:
                 rec.pause()
@@ -260,13 +364,6 @@ def serve(request):
             if command == signal.SIGUSR2:
                 send("saved", path=str(rec.target))
             return
-    except BrokenPipeError as error:
-        message = f"Toolbar connection lost ({error})"
-        if rec:
-            rec.halt()
-            message += "\nRecovery folder: " + str(rec.folder)
-        log(message)
-        notify("Quickcapture stopped", message)
     except Exception as error:
         message = str(error)
         if rec:
@@ -274,11 +371,36 @@ def serve(request):
         log(traceback.format_exc())
         notify("Quickcapture failed", message)
         send("error", message=message)
+        raise SystemExit(1)
     finally:
+        if control is not None:
+            os.close(control)
+        if bound:
+            path.unlink(missing_ok=True)
+        if lock:
+            lock.close()
         if rec:
             rec.halt()
 
 
 if __name__ == "__main__":
     os.umask(0o077)
-    serve(json.loads(sys.argv[1]))
+    if sys.argv[1] == "--stop":
+        raise SystemExit(stop_active())
+    if sys.argv[1] == "--backend":
+        request = json.loads(sys.argv[2])
+    elif sys.argv[1] == "--record-region":
+        selected = selection(True)
+        if not selected:
+            raise SystemExit(0)
+        request = dict(op="start", video=True, region=True, rect=selected,
+                       mic="--mic" in sys.argv, system="--system" in sys.argv)
+        print("Recording area", geometry(selected), "— run quickcapture --stop to save.", flush=True)
+    elif sys.argv[1] in ("--screen", "--region"):
+        request = dict(op="pick", video=False, region=sys.argv[1]=="--region",
+                       output=sys.argv[2] if len(sys.argv)>2 else "")
+    else:
+        request = json.loads(sys.argv[1])
+        if request["op"] == "start":
+            raise SystemExit(supervise())
+    serve(request)

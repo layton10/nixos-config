@@ -36,16 +36,35 @@ in pkgs.writeShellScriptBin "quickcapture" ''
   export QUICKCAPTURE_OUTPUT="$1"
   qs=${pkgs.quickshell}/bin/qs
   config=${config}/shell.qml
+  export QUICKCAPTURE_QS="$qs" QUICKCAPTURE_CONFIG="$config"
+  if [[ "$1" == --stop ]]; then
+    if ${pkgs.python3}/bin/python3 ${config}/capture.py --stop; then
+      echo "Stop requested. Check quickcapture --log for the saved path."
+      exit 0
+    fi
+    echo "No reachable Quickcapture recorder." >&2
+    exit 1
+  fi
+  if [[ "$1" == --screen || "$1" == --region || "$1" == --record-region ]]; then
+    exec ${pkgs.python3}/bin/python3 ${config}/capture.py "$@"
+  fi
   exec 9>"$XDG_RUNTIME_DIR/quickcapture.lock"
   ${pkgs.util-linux}/bin/flock -w 5 9 || exit 1
   if "$qs" -p "$config" ipc call quickcapture activate 9>&- >/dev/null 2>&1; then
     exit 0
   fi
+  if [[ -p "$XDG_RUNTIME_DIR/quickcapture-stop.fifo" ]] && ${pkgs.python3}/bin/python3 ${config}/capture.py --stop; then
+    exit 0
+  fi
+  read -r QUICKCAPTURE_LAYER_ID < /proc/sys/kernel/random/uuid
+  export QUICKCAPTURE_LAYER_ID
   echo "Starting Quickcapture on $QUICKCAPTURE_OUTPUT" >>"$log"
-  "$qs" -p "$config" -n -d 9>&- >>"$log" 2>&1 || {
-    notify-send "Quickcapture could not start" "Run quickcapture --log for details."
-    exit 1
-  }
+  (
+    trap "" HUP
+    status=0
+    "$qs" -p "$config" -n || status=$?
+    echo "Quickcapture GUI exited with status $status"
+  ) 9>&- </dev/null >>"$log" 2>&1 &
   for ((i=0; i<60; i++)); do
     if "$qs" -p "$config" ipc call quickcapture ping 9>&- >/dev/null 2>&1; then
       exit 0

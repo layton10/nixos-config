@@ -3,7 +3,7 @@
   <keyboard>
     <default />
     <keybind key="W-Return">
-      <action name="Execute" command="walker --modules applications" />
+      <action name="Execute" command="quicklauncher --show" />
     </keybind>
   </keyboard>
   <theme>

@@ -132,6 +132,7 @@ let
     }
   '';
   pinnacle = pkgs-unstable.pinnacle.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ./quickcapture.patch ];
     postPatch = (old.postPatch or "") + ''
       # A panel activation replaces the view only on the selected output.
       substituteInPlace src/handlers/ext_workspace.rs \
@@ -206,10 +207,6 @@ in
   config = lib.mkIf config.apps.pinnacle.enable {
     modules.wallpaper.enable = true;
     environment.etc."pinnacle/share/themes/Graphite-Dark-Neutral".source = panelTheme;
-    # Only Pinnacle adds this directory to its XDG config search path.
-    environment.etc."pinnacle/xdg/walker/config.toml".text = builtins.replaceStrings
-      [ "force_keyboard_focus = false" ] [ "force_keyboard_focus = true" ]
-      (builtins.readFile ../walker/config/config.toml);
     environment.systemPackages = [ pinnacle luaConfig panelLauncher protobuf pinnacle.lua-client-api ];
     environment.pathsToLink = [ "/share/pinnacle" ];
     services.displayManager.sessionPackages = [ pinnacle ];
