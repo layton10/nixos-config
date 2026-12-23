@@ -113,11 +113,12 @@ fi
 handle_sops() {
     session_key=$(whiptail --passwordbox "Enter Bitwarden Master Password to unlock SOPS:" 15 50 3>&1 1>&2 2>&3) || return 1
     
-    export BW_SESSION=$(bw unlock "$session_key" --raw)
-    if [ -z "$BW_SESSION" ]; then
+    if ! BW_SESSION=$(bw unlock "$session_key" --raw) || [[ -z "$BW_SESSION" ]]; then
+        unset BW_SESSION
         whiptail --msgbox "Invalid password or unable to connect to BitWarden" 15 50
         return 1
     fi
+    export BW_SESSION
     
     bw get password SOPS > /tmp/age-key.txt
     
@@ -131,6 +132,7 @@ handle_sops() {
     local target_host="$host_choice"
     if [[ "$target_host" == "$CREATE_OPT" ]]; then
         target_host=$(whiptail --inputbox "Enter hostname for new host (needed for SOPS)" 8 39 --title "Hostname" 3>&1 1>&2 2>&3) || return 1
+        # Export this so create_host doesn't have to ask again
         export PREFILLED_HOSTNAME="$target_host" 
     fi
 
