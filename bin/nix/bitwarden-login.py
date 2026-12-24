@@ -4,8 +4,6 @@ import re
 import subprocess
 import sys
 
-import pexpect
-
 
 class Cancelled(Exception):
     pass
@@ -59,53 +57,39 @@ def report_failure(output, fallback):
 
 
 def login_interactive(email, master_password, method, env):
-    args = ["login", email]
+    args = [
+        "bw", "login", email, "--passwordenv", "INSTALLER_BW_PASSWORD",
+        "--quiet",
+    ]
     if method != "auto":
         args += ["--method", method]
-    child_env = dict(env, NO_COLOR="1", TERM="xterm")
-    child = pexpect.spawn("bw", args, env=child_env, encoding="utf-8",
-                          codec_errors="replace", timeout=120, echo=False)
-    try:
-        prompts = {
-            "master": re.compile(r"master password\s*:", re.I),
-            "code": re.compile(r"(?:two[- ]step login|verification|authentication|email|authenticator|new device|yubikey)[^:\r\n]*(?:code|token|otp)\s*:", re.I),
-            "method": re.compile(r"two[- ]step login method\s*:", re.I),
-            "challenge": re.compile(r"(?:captcha|additional authentication|client[_ ]secret)[^:\r\n]*:", re.I),
-            "email": re.compile(r"email address\s*:", re.I),
-            "eof": pexpect.EOF,
-            "timeout": pexpect.TIMEOUT,
-        }
-        while True:
-            names = list(prompts)
-            event = names[child.expect(list(prompts.values()))]
-            if event == "master":
-                del prompts[event]
-                child.sendline(master_password)
-            elif event == "code":
-                del prompts[event]
-                code = required("--passwordbox",
-                                "Enter the verification code requested by Bitwarden. "
-                                "Check your email or authenticator, or touch your YubiKey (OTP).")
-                child.sendline(code)
-                del code
-            elif event == "method":
-                raise LoginFailed("Bitwarden requires a two-step method. Retry and select an enabled method explicitly.")
-            elif event == "challenge":
-                raise LoginFailed("Bitwarden requested an additional authentication challenge. "
-                                  "Retry using your personal API key if appropriate.")
-            elif event == "email":
-                del prompts[event]
-                child.sendline(email)
-            elif event == "eof":
-                child.close()
-                if child.exitstatus != 0:
-                    report_failure(child.before, "Bitwarden login failed. Check the account, credentials, selected two-step method, and network connection.")
-                return
-            else:
-                report_failure(child.before, "Bitwarden did not finish authentication. The installer submits each credential only once; check the connection or retry with a fresh verification code.")
-    finally:
-        if child.isalive():
-            child.close(force=True)
+
+    dialog(
+        "--msgbox",
+        "Bitwarden will now open its terminal authentication prompt. "
+        "If a verification code is required, enter it there. "
+        "The installer will resume automatically after sign-in.",
+        12, 70,
+    )
+
+    # The caller captures stdout to obtain only the vault session key.
+    # Give the CLI the controlling TTY so its interactive prompts are visible.
+    with open("/dev/tty", "r+b", buffering=0) as terminal:
+        terminal.write(b"\nBitwarden authentication (complete any prompts below):\n")
+        result = subprocess.run(
+            args,
+            env=dict(env, INSTALLER_BW_PASSWORD=master_password),
+            stdin=terminal,
+            stdout=terminal,
+            stderr=terminal,
+            check=False,
+        )
+
+    if result.returncode:
+        raise LoginFailed(
+            "Bitwarden sign-in failed. Check the terminal error and your "
+            "credentials or verification method. If rate limited, wait before retrying."
+        )
 
 
 def main():
@@ -165,7 +149,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Cancelled:
+    except (Cancelled, KeyboardInterrupt):
         sys.exit(1)
     except LoginFailed as exc:
         try:
@@ -173,7 +157,7 @@ if __name__ == "__main__":
         except Cancelled:
             pass
         sys.exit(1)
-    except (OSError, subprocess.SubprocessError, pexpect.ExceptionPexpect):
+    except (OSError, subprocess.SubprocessError):
         try:
             dialog("--msgbox", "Unable to communicate with Bitwarden. Check the connection and retry.")
         except Cancelled:

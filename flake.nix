@@ -107,10 +107,8 @@
 
       hostDict = builtins.fromJSON (builtins.readFile ./hosts/hosts.json);
 
-      installerPython = pkgs-stable.python3.withPackages (ps: [ ps.pexpect ]);
-
       bitwardenLogin = pkgs-stable.writeScriptBin "installer-bitwarden-login" (
-        "#!${installerPython}/bin/python3\n" + builtins.readFile ./bin/nix/bitwarden-login.py
+        "#!${pkgs-stable.python3}/bin/python3\n" + builtins.readFile ./bin/nix/bitwarden-login.py
       );
 
       install = pkgs-stable.writeShellApplication {
